@@ -1,0 +1,28 @@
+{
+  "nodes": [
+    { "id": 0, "type": "depot",       "pos": [553, 269], "label": "联合广场" },
+    { "id": 1, "type": "destination", "pos": [218,  87], "label": "金门大桥" },
+    { "id": 2, "type": "destination", "pos": [497, 154], "label": "渔人码头" },
+    { "id": 4, "type": "destination", "pos": [561, 186], "label": "科伊特塔" },
+    { "id": 5, "type": "destination", "pos": [553, 233], "label": "唐人街"   },
+    { "id": 6, "type": "destination", "pos": [618, 226], "label": "渡轮大厦" },
+    { "id": 7, "type": "destination", "pos": [364, 472], "label": "双峰山"   },
+    { "id": 8, "type": "destination", "pos": [497, 428], "label": "使命区"   },
+    { "id": 9, "type": "destination", "pos": [371, 373], "label": "海特区"   }
+  ],
+  "edges": [
+    { "from": 0, "to": 5, "weight": 2 },
+    { "from": 0, "to": 6, "weight": 3 },
+    { "from": 0, "to": 4, "weight": 3 },
+    { "from": 0, "to": 8, "weight": 5 },
+    { "from": 0, "to": 9, "weight": 5 },
+    { "from": 2, "to": 4, "weight": 2 },
+    { "from": 2, "to": 5, "weight": 3 },
+    { "from": 2, "to": 1, "weight": 5 },
+    { "from": 4, "to": 5, "weight": 1 },
+    { "from": 5, "to": 6, "weight": 3 },
+    { "from": 1, "to": 9, "weight": 7 },
+    { "from": 9, "to": 7, "weight": 1 },
+    { "from": 7, "to": 8, "weight": 4 }
+  ]
+}

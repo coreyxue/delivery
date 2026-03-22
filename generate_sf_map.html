@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>SF Map Generator</title></head>
+<body style="margin:0;background:#111">
+<canvas id="c" width="800" height="800"></canvas>
+<br>
+<button onclick="download()" style="margin:8px;padding:8px 20px;font-size:16px">下载 PNG</button>
+<script>
+const W = 800, H = 800;
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+
+// Real lat/lon → pixel
+// Bounds: lat 37.695–37.835, lon 122.525–37.355W
+const LAT_N = 37.835, LAT_S = 37.695;   // north / south
+const LON_W = 122.525, LON_E = 122.355; // west / east
+function geo(lat, lon) {
+  return {
+    x: (LON_W - lon) / (LON_W - LON_E) * W,
+    y: (LAT_N - lat) / (LAT_N - LAT_S) * H,
+  };
+}
+
+// ── SF Peninsula outline (approximate coastline) ──────────────────────────
+const sfOutline = [
+  geo(37.8121, 122.4769), // GGB SF approach
+  geo(37.8101, 122.4773), // Fort Point
+  geo(37.7983, 122.5100), // Land's End NW
+  geo(37.7776, 122.5101), // Ocean Beach N
+  geo(37.7553, 122.5100), // Ocean Beach mid
+  geo(37.7325, 122.5050), // Fort Funston
+  geo(37.7080, 122.4892), // SW corner
+  geo(37.7080, 122.4550), // S border W
+  geo(37.7080, 122.4050), // S border center
+  geo(37.7080, 122.3800), // S border E
+  geo(37.7162, 122.3680), // Candlestick SE
+  geo(37.7400, 122.3700), // E bay coast S
+  geo(37.7600, 122.3700), // E bay center
+  geo(37.7800, 122.3720), // E bay N (near Bay Bridge)
+  geo(37.7955, 122.3937), // Ferry Building
+  geo(37.8060, 122.4000), // Embarcadero N
+  geo(37.8081, 122.4194), // Fisherman's Wharf
+  geo(37.8100, 122.4500), // Crissy Field
+  geo(37.8121, 122.4769), // back to GGB
+];
+
+// Marin Headlands (north of GGB)
+const marinOutline = [
+  geo(37.8197, 122.4786), // GGB midpoint
+  geo(37.8340, 122.5000), // Marin NW
+  geo(37.8260, 122.4650), // Marin N
+  geo(37.8220, 122.4400), // Marin NE
+  geo(37.8197, 122.4786), // back
+];
+
+// Golden Gate Park (rectangle approximation)
+const ggPark = [
+  geo(37.7714, 122.5110),
+  geo(37.7714, 122.4580),
+  geo(37.7693, 122.4580),
+  geo(37.7693, 122.5110),
+];
+
+// Presidio
+const presidio = [
+  geo(37.8050, 122.4769),
+  geo(37.8050, 122.4450),
+  geo(37.7900, 122.4500),
+  geo(37.7900, 122.4769),
+];
+
+// ── Nodes ─────────────────────────────────────────────────────────────────
+const nodes = [
+  { id:0, label:'联合广场', type:'depot',       lat:37.7879, lon:122.4075 },
+  { id:1, label:'金门大桥', type:'destination', lat:37.8197, lon:122.4786 },
+  { id:2, label:'渔人码头', type:'destination', lat:37.8081, lon:122.4194 },
+  { id:4, label:'科伊特塔', type:'destination', lat:37.8024, lon:122.4058 },
+  { id:5, label:'唐人街',   type:'destination', lat:37.7942, lon:122.4074 },
+  { id:6, label:'渡轮大厦', type:'destination', lat:37.7955, lon:122.3937 },
+  { id:7, label:'双峰山',   type:'destination', lat:37.7524, lon:122.4477 },
+  { id:8, label:'使命区',   type:'destination', lat:37.7601, lon:122.4194 },
+  { id:9, label:'海特区',   type:'destination', lat:37.7697, lon:122.4462 },
+];
+nodes.forEach(n => { const p = geo(n.lat, n.lon); n.x = p.x; n.y = p.y; });
+
+const edges = [
+  [0,5],[0,6],[0,4],[0,8],[0,9],
+  [2,4],[2,5],[2,1],
+  [4,5],[5,6],
+  [1,9],[9,7],[7,8],
+];
+const nodeMap = {};
+nodes.forEach(n => nodeMap[n.id] = n);
+
+// ── Draw ──────────────────────────────────────────────────────────────────
+function poly(pts, fill, stroke, lw=1) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+  ctx.closePath();
+  if (fill)  { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke){ ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+// Ocean background
+ctx.fillStyle = '#2e6ea6';
+ctx.fillRect(0, 0, W, H);
+
+// SF peninsula
+poly(sfOutline, '#5a8a3c', '#3a6a2c', 2);
+
+// Marin
+poly(marinOutline, '#5a8a3c', '#3a6a2c', 1.5);
+
+// Parks (darker green)
+poly(ggPark, '#3d7a28', null);
+poly(presidio, '#4a8030', null);
+
+// Bay Bridge hint (line)
+ctx.beginPath();
+ctx.moveTo(geo(37.7952, 122.3942).x, geo(37.7952, 122.3942).y);
+ctx.lineTo(geo(37.7952, 122.3600).x, geo(37.7952, 122.3600).y);
+ctx.strokeStyle = '#c8a860'; ctx.lineWidth = 3; ctx.stroke();
+
+// GGB bridge line
+ctx.beginPath();
+ctx.moveTo(geo(37.8121, 122.4769).x, geo(37.8121, 122.4769).y);
+ctx.lineTo(geo(37.8197, 122.4786).x, geo(37.8197, 122.4786).y);
+ctx.strokeStyle = '#e05030'; ctx.lineWidth = 4; ctx.stroke();
+
+// Grid (subtle)
+ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+ctx.lineWidth = 1;
+for (let x = 0; x < W; x += 50) {
+  ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke();
+}
+for (let y = 0; y < H; y += 50) {
+  ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+}
+
+// Edges
+edges.forEach(([a,b]) => {
+  const na = nodeMap[a], nb = nodeMap[b];
+  ctx.beginPath();
+  ctx.moveTo(na.x, na.y);
+  ctx.lineTo(nb.x, nb.y);
+  ctx.strokeStyle = 'rgba(255,220,80,0.55)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6,4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+});
+
+// Nodes
+nodes.forEach(n => {
+  const r = n.type === 'depot' ? 12 : 9;
+  const fill = n.type === 'depot' ? '#ffd700' : '#e84040';
+  const stroke = n.type === 'depot' ? '#a08000' : '#800000';
+
+  // Shadow
+  ctx.beginPath(); ctx.arc(n.x+2, n.y+2, r, 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill();
+
+  ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI*2);
+  ctx.fillStyle = fill; ctx.fill();
+  ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
+
+  // Label
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  const tw = ctx.measureText(n.label).width;
+  const lx = n.x, ly = n.y - r - 6;
+  ctx.fillStyle = 'rgba(0,0,0,0.65)';
+  ctx.fillRect(lx - tw/2 - 3, ly - 13, tw + 6, 16);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(n.label, lx, ly);
+
+  // Pixel coords hint (small)
+  ctx.font = '9px monospace';
+  ctx.fillStyle = 'rgba(255,255,200,0.7)';
+  ctx.fillText(`(${Math.round(n.x)},${Math.round(n.y)})`, n.x, n.y + r + 10);
+});
+
+// Title
+ctx.font = 'bold 18px sans-serif';
+ctx.fillStyle = 'rgba(0,0,0,0.6)';
+ctx.fillRect(8, 8, 220, 28);
+ctx.fillStyle = '#ffe080';
+ctx.textAlign = 'left';
+ctx.fillText('SF 快递地图  参考图', 14, 27);
+
+// ── Export pixel coords for JSON ─────────────────────────────────────────
+console.log('=== map_sf.json positions (直接粘贴到 JSON) ===');
+nodes.forEach(n => {
+  console.log(`  { "id":${n.id}, "pos":[${Math.round(n.x)}, ${Math.round(n.y)}], "label":"${n.label}" }`);
+});
+
+function download() {
+  const a = document.createElement('a');
+  a.download = 'sf_map_reference.png';
+  a.href = c.toDataURL('image/png');
+  a.click();
+}
+// Auto-download after small delay
+setTimeout(download, 500);
+</script>
+</body>
+</html>

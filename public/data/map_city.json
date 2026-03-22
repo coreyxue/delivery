@@ -1,0 +1,22 @@
+{
+  "nodes": [
+    {"id": 0, "pos": [540,  960], "type": "depot",       "label": "仓库"},
+    {"id": 1, "pos": [220,  480], "type": "destination", "label": "住宅区"},
+    {"id": 2, "pos": [860,  520], "type": "destination", "label": "商业街"},
+    {"id": 3, "pos": [180, 1200], "type": "destination", "label": "公寓楼"},
+    {"id": 4, "pos": [820, 1300], "type": "destination", "label": "办公楼"},
+    {"id": 5, "pos": [540,  400], "type": "destination", "label": "学校"}
+  ],
+  "edges": [
+    {"from": 0, "to": 1, "weight": 6},
+    {"from": 0, "to": 2, "weight": 5},
+    {"from": 0, "to": 3, "weight": 4},
+    {"from": 0, "to": 4, "weight": 4},
+    {"from": 0, "to": 5, "weight": 5},
+    {"from": 1, "to": 5, "weight": 3},
+    {"from": 2, "to": 5, "weight": 3},
+    {"from": 1, "to": 3, "weight": 7},
+    {"from": 2, "to": 4, "weight": 8},
+    {"from": 3, "to": 4, "weight": 6}
+  ]
+}

@@ -53,4 +53,40 @@ export class GridInventory {
     this.cells = Array.from({ length: this.height }, () => Array(this.width).fill(null));
     this.placed = [];
   }
+
+  /**
+   * Greedily place as many packages as possible (by descending cell-count),
+   * trying all 4 rotations and all positions for each.
+   * Returns the ids of packages that were successfully placed.
+   */
+  autoFill(packages: PackageData[]): string[] {
+    // Sort by cell count descending (bigger pieces first for better packing)
+    const sorted = [...packages].sort((a, b) => {
+      const countCells = (s: number[][]) => s.flat().reduce((n, v) => n + v, 0);
+      return countCells(b.shape) - countCells(a.shape);
+    });
+
+    const placed: string[] = [];
+    for (const pkg of sorted) {
+      let didPlace = false;
+      outer:
+      for (let rot = 0; rot < 4; rot++) {
+        const shape = RotationHandler.rotateShape(pkg.shape, rot);
+        for (let row = 0; row <= this.height - shape.length; row++) {
+          for (let col = 0; col <= this.width - shape[0].length; col++) {
+            if (this.canPlace(shape, col, row)) {
+              this.place(pkg, col, row, rot);
+              placed.push(pkg.id);
+              didPlace = true;
+              break outer;
+            }
+          }
+        }
+      }
+      if (!didPlace) {
+        // Skip packages that don't fit in any rotation/position
+      }
+    }
+    return placed;
+  }
 }

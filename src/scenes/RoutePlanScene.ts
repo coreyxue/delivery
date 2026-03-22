@@ -30,7 +30,8 @@ export class RoutePlanScene extends Phaser.Scene {
 
   create(): void {
     fadeIn(this);
-    this.graph = this.registry.get('mapGraph') as MapGraph;
+    const activeMapKey: string = this.registry.get('activeMapKey') ?? 'mapGraph';
+    this.graph = this.registry.get(activeMapKey) as MapGraph;
 
     // Build dest -> packages map from placed packages
     this.destPkgMap = new Map();

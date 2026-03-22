@@ -1,0 +1,18 @@
+{
+  "packages": [
+    {"id": "box_s1", "name": "小纸箱", "size": "SMALL", "tags": ["NORMAL"], "shape": [[1]], "reward": 8.0},
+    {"id": "box_s2", "name": "信封", "size": "SMALL", "tags": ["NORMAL"], "shape": [[1,1]], "reward": 12.0},
+    {"id": "box_s3", "name": "小包裹", "size": "SMALL", "tags": ["NORMAL"], "shape": [[1],[1]], "reward": 12.0},
+    {"id": "box_m1", "name": "中型箱", "size": "MEDIUM", "tags": ["NORMAL"], "shape": [[1,1],[1,0]], "reward": 20.0},
+    {"id": "box_m2", "name": "L形包裹", "size": "MEDIUM", "tags": ["NORMAL"], "shape": [[1,0],[1,1]], "reward": 22.0},
+    {"id": "box_m3", "name": "横条箱", "size": "MEDIUM", "tags": ["NORMAL"], "shape": [[1,1,1]], "reward": 18.0},
+    {"id": "box_m4", "name": "T形包裹", "size": "MEDIUM", "tags": ["NORMAL"], "shape": [[1,1,1],[0,1,0]], "reward": 28.0},
+    {"id": "box_l1", "name": "大件", "size": "LARGE", "tags": ["NORMAL"], "shape": [[1,1],[1,1]], "reward": 35.0},
+    {"id": "box_l2", "name": "超长箱", "size": "LARGE", "tags": ["NORMAL"], "shape": [[1,1,1],[1,0,0]], "reward": 30.0},
+    {"id": "frag_1", "name": "易碎品", "size": "SMALL", "tags": ["NORMAL","FRAGILE"], "shape": [[1]], "reward": 15.0},
+    {"id": "frag_2", "name": "玻璃器皿", "size": "MEDIUM", "tags": ["NORMAL","FRAGILE"], "shape": [[1,1]], "reward": 25.0},
+    {"id": "fresh_1", "name": "生鲜食品", "size": "SMALL", "tags": ["NORMAL","FRESH"], "shape": [[1]], "reward": 20.0},
+    {"id": "fresh_2", "name": "冷链货", "size": "MEDIUM", "tags": ["NORMAL","FRESH"], "shape": [[1,1],[0,1]], "reward": 32.0},
+    {"id": "box_s_shape", "name": "S形包", "size": "MEDIUM", "tags": ["NORMAL"], "shape": [[0,1,1],[1,1,0]], "reward": 26.0}
+  ]
+}

@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { GAME_W, GAME_H, COLORS } from '../config';
-import { getVehicle } from '../data/VehicleRegistry';
+import { getVehicle, VEHICLES } from '../data/VehicleRegistry';
+import { PlayerProgress } from '../systems/PlayerProgress';
 import { generatePackages } from '../systems/PackageGenerator';
+import { VehiclePreview3D } from '../ui/VehiclePreview3D';
 import { GridInventory } from '../systems/GridInventory';
 import { MapGraph } from '../systems/MapGraph';
 import { RotationHandler } from '../systems/RotationHandler';
@@ -92,11 +94,39 @@ export class MainGameScene extends Phaser.Scene {
   private timeTxt!: Phaser.GameObjects.Text;
   private departBtn!: Phaser.GameObjects.Rectangle;
   private departTxt!: Phaser.GameObjects.Text;
+  private rewardTxt!: Phaser.GameObjects.Text;
   // Route row drag-sort
   private routeDraggingIdx = -1;
   private routeDragProxy: Phaser.GameObjects.Container | null = null;
   private routeDragStartY = 0;
   private routeRowH = 36;
+
+  // Map pan/zoom
+  private mapBaseX = 0;
+  private mapBaseY = 0;
+  private mapBaseScale = 1;
+  private mapPanOffsetX = 0;
+  private mapPanOffsetY = 0;
+  private mapZoom = 1;
+  private mapPanning = false;
+  private mapPanStartX = 0;
+  private mapPanStartY = 0;
+  private mapPanOriginOffsetX = 0;
+  private mapPanOriginOffsetY = 0;
+  // Pinch zoom
+  private pinchActive = false;
+  private pinchStartDist = 0;
+  private pinchStartZoom = 1;
+  private pinchMidX = 0;
+  private pinchMidY = 0;
+  private pinchStartOffsetX = 0;
+  private pinchStartOffsetY = 0;
+  private mapAreaX = 0;
+  private mapAreaY = 0;
+  private mapAreaW = 0;
+  private mapAreaH = 0;
+
+  private vehiclePreview: VehiclePreview3D | null = null;
 
   constructor() { super({ key: 'MainGame' }); }
 
@@ -113,11 +143,17 @@ export class MainGameScene extends Phaser.Scene {
     this.destPkgMap = new Map();
     this.routeDraggingIdx = -1;
     this.routeDragProxy = null;
+    this.mapPanOffsetX = 0;
+    this.mapPanOffsetY = 0;
+    this.mapZoom = 1;
+    this.mapPanning = false;
+    this.pinchActive = false;
   }
 
   create(): void {
     fadeIn(this);
-    this.graph = this.registry.get('mapGraph') as MapGraph;
+    const activeMapKey: string = this.registry.get('activeMapKey') ?? 'mapGraph';
+    this.graph = this.registry.get(activeMapKey) as MapGraph;
     const vehicle = getVehicle(this.vehicleId);
     this.packages = generatePackages(vehicle, this.graph);
     this.inventory = new GridInventory(vehicle.gridWidth, vehicle.gridHeight);
@@ -125,22 +161,164 @@ export class MainGameScene extends Phaser.Scene {
     this.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, COLORS.BG);
 
     this.buildHeader(vehicle.name);
+    this.buildVehicleSelector();
     this.buildTopPanel(vehicle);
     this.buildBottomPanel();
     this.buildDepartButton();
     this.setupInput();
     this.refreshRoute();
+
+    // Destroy 3D preview when this scene is stopped for any reason
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.vehiclePreview?.destroy();
+      this.vehiclePreview = null;
+    });
+  }
+
+  update(): void {
+    const p1 = this.input.pointer1;
+    const p2 = this.input.pointer2;
+    const bothDown = p1.isDown && p2.isDown;
+
+    if (bothDown) {
+      // Both pointers must be in the map area
+      const inMap = (p: Phaser.Input.Pointer) =>
+        p.x >= this.mapAreaX && p.x <= this.mapAreaX + this.mapAreaW &&
+        p.y >= this.mapAreaY && p.y <= this.mapAreaY + this.mapAreaH;
+      if (!inMap(p1) && !inMap(p2)) return;
+
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+
+      if (!this.pinchActive) {
+        this.pinchActive = true;
+        this.mapPanning = false;
+        this.pinchStartDist = dist || 1;
+        this.pinchStartZoom = this.mapZoom;
+        this.pinchMidX = (p1.x + p2.x) / 2;
+        this.pinchMidY = (p1.y + p2.y) / 2;
+        this.pinchStartOffsetX = this.mapPanOffsetX;
+        this.pinchStartOffsetY = this.mapPanOffsetY;
+      } else {
+        const newZoom = Phaser.Math.Clamp(this.pinchStartZoom * (dist / this.pinchStartDist), 0.5, 4);
+        const contentPtX = (this.pinchMidX - this.mapBaseX - this.pinchStartOffsetX) / this.pinchStartZoom;
+        const contentPtY = (this.pinchMidY - this.mapBaseY - this.pinchStartOffsetY) / this.pinchStartZoom;
+        this.mapZoom = newZoom;
+        this.mapPanOffsetX = this.pinchMidX - this.mapBaseX - contentPtX * newZoom;
+        this.mapPanOffsetY = this.pinchMidY - this.mapBaseY - contentPtY * newZoom;
+        this.applyMapTransform();
+      }
+    } else {
+      this.pinchActive = false;
+    }
   }
 
   // ─── Header ──────────────────────────────────────────────
   private buildHeader(vehicleName: string): void {
-    this.add.text(14, 14, '←', { fontSize: '26px', color: '#556677' })
-      .setInteractive({ useHandCursor: true })
-      .on('pointerup', () => this.scene.start('Start'));
+    // Header background
+    this.add.rectangle(GAME_W / 2, HEADER_H / 2, GAME_W, HEADER_H, 0x0d1520);
 
-    this.add.text(GAME_W / 2, 12, '装载包裹', { fontSize: '24px', color: '#f0c040' }).setOrigin(0.5, 0);
-    this.add.text(GAME_W / 2, 36, vehicleName, { fontSize: '14px', color: '#556677' }).setOrigin(0.5, 0);
-    this.add.line(GAME_W / 2, HEADER_H, 0, 0, GAME_W, 0, 0x223344).setLineWidth(1);
+    // Back button
+    const backBg = this.add.rectangle(28, HEADER_H / 2, 44, 36, 0x1a2a3a)
+      .setStrokeStyle(1, 0x2a4a6a)
+      .setInteractive({ useHandCursor: true });
+    this.add.text(28, HEADER_H / 2, '←', { fontSize: '22px', color: '#7799bb' }).setOrigin(0.5);
+    backBg.on('pointerup', () => this.scene.start('Start'));
+    backBg.on('pointerover', () => backBg.setFillStyle(0x243444));
+    backBg.on('pointerout', () => backBg.setFillStyle(0x1a2a3a));
+
+    this.add.text(GAME_W / 2, 10, '装载包裹', { fontSize: '22px', color: '#f0c040', stroke: '#000000', strokeThickness: 2 }).setOrigin(0.5, 0);
+    this.add.text(GAME_W / 2, 33, vehicleName, { fontSize: '13px', color: '#4a6a88' }).setOrigin(0.5, 0);
+
+    // Bottom border gradient line
+    const gfx = this.add.graphics();
+    gfx.lineStyle(1, 0x2a4a6a, 1);
+    gfx.lineBetween(0, HEADER_H, GAME_W, HEADER_H);
+  }
+
+  // ─── Vehicle Selector knob + 3D preview ──────────────────
+  private buildVehicleSelector(): void {
+    // All vehicles ordered; filter to those that exist
+    const allIdx   = VEHICLES.findIndex(v => v.id === this.vehicleId);
+    const curIdx   = allIdx >= 0 ? allIdx : 0;
+
+    // ── Knob strip (left part of right column, above grid) ──
+    // x: GRID_COL_X+6 … GAME_W-146  |  y: TOP_Y+6 … TOP_Y+54
+    const kX = GRID_COL_X + 6;
+    const kY = TOP_Y + 6;
+    const kW = GAME_W - 146 - GRID_COL_X;
+    const kH = 48;
+    const kCX = kX + kW / 2;
+    const kCY = kY + kH / 2;
+
+    const bg = this.add.rectangle(kCX, kCY, kW, kH, 0x0d1e30)
+      .setStrokeStyle(1, 0x2a5577);
+
+    // Left arrow
+    const lBtn = this.add.text(kX + 18, kCY, '◄', { fontSize: '18px', color: '#4a8aaa' })
+      .setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+    // Right arrow
+    const rBtn = this.add.text(kX + kW - 18, kCY, '►', { fontSize: '18px', color: '#4a8aaa' })
+      .setOrigin(0.5).setInteractive({ useHandCursor: true });
+
+    // Vehicle name
+    const cur  = VEHICLES[curIdx];
+    const unlocked = PlayerProgress.isUnlocked(cur.id);
+    const nameColor = unlocked ? '#e0e8f0' : '#555566';
+    const nameTxt = this.add.text(kCX, kCY - 8, cur.name, {
+      fontSize: '14px', color: nameColor, fontStyle: 'bold',
+    }).setOrigin(0.5);
+    const infoTxt = this.add.text(kCX, kCY + 8,
+      unlocked ? `${cur.gridWidth}×${cur.gridHeight}  速度×${cur.speedMultiplier}` : '🔒 未解锁',
+      { fontSize: '11px', color: '#4a6a88' }
+    ).setOrigin(0.5);
+
+    // Color bar at bottom of knob
+    const barCol = cur.color ?? 0x336688;
+    this.add.rectangle(kCX, kY + kH - 2, kW - 4, 3, barCol).setOrigin(0.5, 1);
+
+    // Position dots
+    VEHICLES.forEach((_, i) => {
+      const dotX = kCX - (VEHICLES.length - 1) * 5 + i * 10;
+      this.add.circle(dotX, kY + kH + 7, i === curIdx ? 4 : 2.5,
+        i === curIdx ? 0x88ccff : 0x334455);
+    });
+
+    // Navigation handlers
+    const go = (delta: number) => {
+      let next = (curIdx + delta + VEHICLES.length) % VEHICLES.length;
+      // wrap until we find one (all exist, just pick next)
+      this.vehicleId = VEHICLES[next].id;
+      this.vehiclePreview?.destroy();
+      this.vehiclePreview = null;
+      this.scene.restart({ vehicleId: this.vehicleId });
+    };
+    lBtn.on('pointerup', () => go(-1));
+    rBtn.on('pointerup', () => go(+1));
+    lBtn.on('pointerover', () => lBtn.setColor('#88ccff'));
+    lBtn.on('pointerout',  () => lBtn.setColor('#4a8aaa'));
+    rBtn.on('pointerover', () => rBtn.setColor('#88ccff'));
+    rBtn.on('pointerout',  () => rBtn.setColor('#4a8aaa'));
+
+    void bg; void nameTxt; void infoTxt; // used for layout reference
+
+    // ── 3D Preview (Three.js overlay) ────────────────────────
+    // Convert game coords (GAME_W-140, TOP_Y+4) to CSS pixels
+    const phaserCanvas = this.sys.game.canvas;
+    const rect  = phaserCanvas.getBoundingClientRect();
+    const scaleX = rect.width  / GAME_W;
+    const scaleY = rect.height / GAME_H;
+    const previewGameX = GAME_W - 138;
+    const previewGameY = TOP_Y + 4;
+    const previewSize  = Math.round(130 * Math.min(scaleX, scaleY));
+
+    this.vehiclePreview = new VehiclePreview3D(
+      rect.left + previewGameX * scaleX,
+      rect.top  + previewGameY * scaleY,
+      previewSize,
+    );
   }
 
   // ─── Top Panel: left=card list, right=grid ────────────────
@@ -189,53 +367,125 @@ export class MainGameScene extends Phaser.Scene {
     });
 
     // --- RIGHT: grid ---
-    const maxCellW = Math.floor((GRID_COL_W - 16) / vehicle.gridWidth);
-    const maxCellH = Math.floor((TOP_H - 28) / vehicle.gridHeight);
-    const cellSize = Math.min(maxCellW, maxCellH, 82);
+    // Reserve top space for vehicle selector knob + 3D preview (142px from TOP_Y)
+    const GRID_TOP_RESERVE = 142;
+    // Fixed grid display area — same size regardless of vehicle capacity
+    const FIXED_GRID_W = GRID_COL_W - 20;          // ~320 px
+    const FIXED_GRID_H = TOP_H - GRID_TOP_RESERVE - 48; // ~250 px
+    const cellSize = Math.floor(
+      Math.min(FIXED_GRID_W / vehicle.gridWidth, FIXED_GRID_H / vehicle.gridHeight)
+    );
 
     const gridW = vehicle.gridWidth * cellSize;
     const gridH = vehicle.gridHeight * cellSize;
     const gridX = GRID_COL_X + (GRID_COL_W - gridW) / 2;
-    const gridY = TOP_Y + (TOP_H - gridH) / 2;
+    const gridY = TOP_Y + GRID_TOP_RESERVE + (FIXED_GRID_H - gridH) / 2;
 
-    this.add.text(GRID_COL_X + 8, TOP_Y + 4, '背包', { fontSize: '13px', color: '#446677' });
+    // Total reward display (just above the grid)
+    this.rewardTxt = this.add.text(GAME_W - 8, gridY - 12, '¥0', {
+      fontSize: '14px', color: '#f0c040', stroke: '#000000', strokeThickness: 2,
+    }).setOrigin(1, 0.5);
 
     this.gridDisplay = new GridDisplay(this, gridX, gridY, vehicle.gridWidth, vehicle.gridHeight, cellSize);
     this.add.existing(this.gridDisplay);
+
+    // Auto-fill button below grid
+    const autoBtnY = gridY + gridH + 18;
+    const autoBtnW = Math.min(gridW, 200);
+    const autoBtnX = gridX + gridW / 2;
+    const autoBtn = this.add.rectangle(autoBtnX, autoBtnY, autoBtnW, 30, 0x0d1e2e)
+      .setStrokeStyle(1, 0x2a5577)
+      .setInteractive({ useHandCursor: true });
+    this.add.text(autoBtnX, autoBtnY, '⚡ 自动装载', { fontSize: '14px', color: '#3a88aa' }).setOrigin(0.5);
+    autoBtn.on('pointerover', () => autoBtn.setFillStyle(0x112233));
+    autoBtn.on('pointerout', () => autoBtn.setFillStyle(0x0d1e2e));
+    autoBtn.on('pointerup', () => this.autoFillInventory());
+  }
+
+  private autoFillInventory(): void {
+    // Clear current inventory and restore all cards
+    const prevPlaced = this.inventory.getPlaced().map(p => p.pkg.id);
+    this.inventory.clear();
+    for (const card of this.cards) {
+      if (card.placed) {
+        card.placed = false;
+        card.container.setAlpha(1);
+        (card.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(1, 0x1e3a54);
+        const last = card.container.last as Phaser.GameObjects.Text;
+        if (last?.text === '✓') last.destroy();
+      }
+    }
+
+    // Auto-fill with all selectable unplaced packages
+    const candidates = this.cards.filter(c => c.pkg.selectable).map(c => c.pkg);
+    const placedIds = new Set(this.inventory.autoFill(candidates));
+
+    // Update card states for newly placed packages
+    for (const pp of this.inventory.getPlaced()) {
+      const card = this.cards.find(c => c.pkg.id === pp.pkg.id);
+      if (card) {
+        card.placed = true;
+        card.presetRotation = pp.rotation;
+        card.container.setAlpha(0.3);
+        (card.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(1, 0x1a3a1a);
+        const check = this.add.text(0, 0, '✓', { fontSize: '28px', color: '#44cc88', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
+        card.container.add(check);
+        // Update shape preview to reflect placed rotation
+        const rotated = RotationHandler.rotateShape(card.pkg.shape, pp.rotation);
+        card.preview.drawShape(rotated, 11, card.pkg.color, 1);
+      }
+    }
+
+    this.gridDisplay.redraw(this.inventory, this.colorMap);
+    this.refreshRoute();
   }
 
   private buildCard(pkg: PackageData, x: number, y: number): CardState {
     const container = this.add.container(x, y);
-    const alpha = pkg.selectable ? 1 : 0.3;
+    const alpha = pkg.selectable ? 1 : 0.35;
+    const accentColor = pkg.selectable ? pkg.color : 0x2a2a2a;
 
-    const bg = this.add.rectangle(0, 0, CARD_W, CARD_H, COLORS.PANEL)
-      .setStrokeStyle(2, pkg.selectable ? pkg.color : 0x2a2a2a)
+    // Card background
+    const bg = this.add.rectangle(0, 0, CARD_W, CARD_H, 0x111e2e)
+      .setStrokeStyle(1, pkg.selectable ? 0x1e3a54 : 0x1a1a1a)
       .setAlpha(alpha);
     container.add(bg);
 
-    // Shape preview — left side of card
-    const preview = new ShapePreview(this, -CARD_W / 2 + 28, 0);
-    preview.drawShape(pkg.shape, 12, pkg.color, alpha);
+    // Left color bar
+    const bar = this.add.rectangle(-CARD_W / 2 + 3, 0, 5, CARD_H - 4, accentColor)
+      .setOrigin(0.5).setAlpha(alpha * 0.85);
+    container.add(bar);
+
+    // Shape preview
+    const preview = new ShapePreview(this, -CARD_W / 2 + 30, 0);
+    preview.drawShape(pkg.shape, 11, pkg.color, alpha);
     this.add.existing(preview);
     container.add(preview);
 
     const tx = -CARD_W / 2 + 58;
-    container.add(this.add.text(tx, -32, pkg.name, {
-      fontSize: '15px', color: pkg.selectable ? '#cccccc' : '#444444',
-    }).setOrigin(0, 0));
+    container.add(this.add.text(tx, -28, pkg.name, {
+      fontSize: '14px', color: pkg.selectable ? '#ddeeff' : '#444444', fontStyle: 'bold',
+    }).setOrigin(0, 0).setAlpha(alpha));
     container.add(this.add.text(tx, -10, `¥${pkg.baseReward}`, {
       fontSize: '14px', color: pkg.selectable ? '#f0c040' : '#444444',
-    }).setOrigin(0, 0));
-    container.add(this.add.text(tx, 10, pkg.destLabel, {
-      fontSize: '13px', color: pkg.selectable ? '#6699aa' : '#334455',
-    }).setOrigin(0, 0));
+    }).setOrigin(0, 0).setAlpha(alpha));
+    container.add(this.add.text(tx, 10, `→ ${pkg.destLabel}`, {
+      fontSize: '12px', color: pkg.selectable ? '#5588aa' : '#2a3a4a',
+    }).setOrigin(0, 0).setAlpha(alpha));
 
     // Rotate btn — top right
-    const rotBtn = this.add.text(CARD_W / 2 - 4, -CARD_H / 2 + 4, '↻', {
-      fontSize: '20px', color: pkg.selectable ? '#446688' : '#222222',
-      stroke: '#000000', strokeThickness: 2,
-    }).setOrigin(1, 0);
+    const rotBtn = this.add.text(CARD_W / 2 - 5, -CARD_H / 2 + 5, '↻', {
+      fontSize: '18px', color: pkg.selectable ? '#3a6688' : '#1a2a2a',
+      backgroundColor: '#0d1824', padding: { x: 3, y: 1 },
+    }).setOrigin(1, 0).setAlpha(alpha);
     container.add(rotBtn);
+
+    // Drag hint (only selectable, unplaced)
+    if (pkg.selectable) {
+      container.add(this.add.text(CARD_W / 2 - 5, CARD_H / 2 - 5, '拖入', {
+        fontSize: '10px', color: '#2a4a66',
+      }).setOrigin(1, 1));
+    }
 
     const state: CardState = { pkg, container, preview, rotBtn, placed: false, presetRotation: 0 };
 
@@ -244,6 +494,8 @@ export class MainGameScene extends Phaser.Scene {
       bg.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
         if (!state.placed) this.startDrag(state, ptr);
       });
+      bg.on('pointerover', () => { if (!state.placed) bg.setFillStyle(0x1a2e44); });
+      bg.on('pointerout', () => bg.setFillStyle(0x111e2e));
 
       rotBtn.setInteractive({ useHandCursor: true });
       rotBtn.on('pointerdown', (ptr: Phaser.Input.Pointer) => ptr.event.stopPropagation());
@@ -258,9 +510,9 @@ export class MainGameScene extends Phaser.Scene {
           state.presetRotation = (state.presetRotation + 1) % 4;
         }
         const rotated = RotationHandler.rotateShape(pkg.shape, state.presetRotation);
-        state.preview.drawShape(rotated, 12, pkg.color, alpha);
+        state.preview.drawShape(rotated, 11, pkg.color, alpha);
         rotBtn.setColor('#88ccff');
-        this.time.delayedCall(180, () => rotBtn.setColor('#446688'));
+        this.time.delayedCall(200, () => rotBtn.setColor('#3a6688'));
       });
     }
 
@@ -279,37 +531,68 @@ export class MainGameScene extends Phaser.Scene {
     // Vertical divider
     this.add.line(MAP_W, BOTTOM_Y + panelH / 2, 0, 0, 0, panelH, 0x223344).setLineWidth(1);
 
-    // Map scale
+    // Map scale — fit map content into panel
     const scaleX = (MAP_W - 8) / 430;
     const scaleY = (panelH - 8) / 650;
     const s = Math.min(scaleX, scaleY) * 0.95;
     const mapX = (MAP_W - 430 * s) / 2;
     const mapY = BOTTOM_Y + (panelH - 650 * s) / 2;
 
+    this.mapBaseX = mapX;
+    this.mapBaseY = mapY;
+    this.mapBaseScale = s;
+    this.mapAreaX = 0;
+    this.mapAreaY = BOTTOM_Y;
+    this.mapAreaW = MAP_W;
+    this.mapAreaH = panelH;
+
     this.mapRenderer = new MapRenderer(this, mapX, mapY, this.graph, s);
     this.add.existing(this.mapRenderer);
 
-    // Route list area
-    this.add.text(MAP_W + 8, BOTTOM_Y + 4, '路线', { fontSize: '13px', color: '#446677' });
+    // Mask to clip map to its panel area
+    const mapMaskGfx = this.make.graphics();
+    mapMaskGfx.fillRect(this.mapAreaX, this.mapAreaY, this.mapAreaW, this.mapAreaH);
+    this.mapRenderer.setMask(new Phaser.Display.Masks.GeometryMask(this, mapMaskGfx));
+
+    // Invisible interactive zone for pan/zoom gestures
+    const mapZone = this.add.rectangle(MAP_W / 2, BOTTOM_Y + panelH / 2, MAP_W, panelH, 0x000000, 0)
+      .setInteractive({ useHandCursor: false });
+    mapZone.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
+      ptr.event.stopPropagation();
+      if (this.input.pointer2.isDown) return; // handled by pinch
+      this.mapPanning = true;
+      this.mapPanStartX = ptr.x;
+      this.mapPanStartY = ptr.y;
+      this.mapPanOriginOffsetX = this.mapPanOffsetX;
+      this.mapPanOriginOffsetY = this.mapPanOffsetY;
+    });
+    mapZone.on('pointerup', () => { this.mapPanning = false; });
+    mapZone.on('pointerout', () => { this.mapPanning = false; });
+
+    // Route panel label
+    this.add.rectangle(MAP_W + ROUTE_W / 2, BOTTOM_Y + 12, ROUTE_W - 4, 22, 0x0a1520).setOrigin(0.5);
+    this.add.text(MAP_W + ROUTE_W / 2, BOTTOM_Y + 12, '路线顺序', { fontSize: '12px', color: '#4a7a99' }).setOrigin(0.5);
+
     this.routeRowsContainer = this.add.container(0, 0);
 
     // Time estimate
-    this.timeTxt = this.add.text(MAP_W + 8, BOTTOM_Y + panelH - 44, '', {
-      fontSize: '12px', color: '#445566',
-    });
+    this.timeTxt = this.add.text(MAP_W + ROUTE_W / 2, BOTTOM_Y + panelH - 44, '', {
+      fontSize: '12px', color: '#3a6688',
+    }).setOrigin(0.5, 0);
 
     // Optimize button
-    const optBtnY = BOTTOM_Y + panelH - 20;
-    const optBtn = this.add.rectangle(MAP_W + ROUTE_W / 2, optBtnY, ROUTE_W - 12, 32, 0x0d1e2e)
+    const optBtnY = BOTTOM_Y + panelH - 22;
+    const optBtn = this.add.rectangle(MAP_W + ROUTE_W / 2, optBtnY, ROUTE_W - 12, 30, 0x0d1e2e)
       .setStrokeStyle(1, 0x1e4060)
       .setInteractive({ useHandCursor: true });
     this.add.text(MAP_W + ROUTE_W / 2, optBtnY, '最优路线', {
-      fontSize: '15px', color: '#2a5577',
+      fontSize: '13px', color: '#2a6688',
     }).setOrigin(0.5);
+    optBtn.on('pointerover', () => optBtn.setFillStyle(0x112233));
+    optBtn.on('pointerout', () => optBtn.setFillStyle(0x0d1e2e));
     optBtn.on('pointerup', () => {
       const optimized = this.graph.optimizeRoute(this.graph.getDepotId(), [...this.destIds]);
       this.destIds = optimized;
-      // Re-sort orderedPkgs to match optimized dest order
       this.orderedPkgs.sort((a, b) => optimized.indexOf(a.pkg.destNodeId) - optimized.indexOf(b.pkg.destNodeId));
       this.buildRouteRows();
       this.updateMap();
@@ -318,14 +601,16 @@ export class MainGameScene extends Phaser.Scene {
   }
 
   private buildDepartButton(): void {
-    this.add.rectangle(GAME_W / 2, BTN_Y, GAME_W, BTN_H, 0x0d1520);
-    this.add.line(GAME_W / 2, GAME_H - BTN_H, 0, 0, GAME_W, 0, 0x223344).setLineWidth(1);
+    this.add.rectangle(GAME_W / 2, BTN_Y, GAME_W, BTN_H, 0x0a1220);
+    const gfx = this.add.graphics();
+    gfx.lineStyle(1, 0x2a4a6a, 0.6);
+    gfx.lineBetween(0, GAME_H - BTN_H, GAME_W, GAME_H - BTN_H);
 
-    this.departBtn = this.add.rectangle(GAME_W / 2, BTN_Y, 280, BTN_H - 14, 0x1a2233)
-      .setStrokeStyle(2, 0x334455)
+    this.departBtn = this.add.rectangle(GAME_W / 2, BTN_Y, 300, BTN_H - 12, 0x1a2233)
+      .setStrokeStyle(2, 0x2a3a55)
       .setInteractive({ useHandCursor: true });
-    this.departTxt = this.add.text(GAME_W / 2, BTN_Y, '出发！', {
-      fontSize: '24px', color: '#445566',
+    this.departTxt = this.add.text(GAME_W / 2, BTN_Y, '出发  →', {
+      fontSize: '22px', color: '#445566', fontStyle: 'bold',
     }).setOrigin(0.5);
 
     this.departBtn.on('pointerup', () => {
@@ -387,6 +672,12 @@ export class MainGameScene extends Phaser.Scene {
     this.updateMap();
     this.updateTimeEstimate();
     this.updateDepartButton();
+    this.updateRewardDisplay();
+  }
+
+  private updateRewardDisplay(): void {
+    const total = this.orderedPkgs.reduce((sum, pp) => sum + pp.pkg.baseReward, 0);
+    this.rewardTxt.setText(total > 0 ? `¥${total}` : '');
   }
 
   private buildRouteRows(): void {
@@ -394,28 +685,36 @@ export class MainGameScene extends Phaser.Scene {
     const rowH = this.routeRowH;
     const listX = MAP_W + 2;
     const listW = ROUTE_W - 4;
-    const startY = BOTTOM_Y + 20;
+    const startY = BOTTOM_Y + 24;
+    const badgeColors = [0x1a4a7a, 0x1a5a4a, 0x5a3a1a, 0x4a1a5a, 0x5a1a2a, 0x1a3a5a];
 
     this.orderedPkgs.forEach((pp, i) => {
       const y = startY + i * rowH;
       const row = this.add.container(listX, y);
 
-      const bg = this.add.rectangle(listW / 2, 0, listW, rowH - 2, COLORS.PANEL)
-        .setStrokeStyle(1, 0x1e3048)
+      const bg = this.add.rectangle(listW / 2, 0, listW, rowH - 2, 0x0e1c2c)
+        .setStrokeStyle(1, 0x1a3048)
         .setOrigin(0.5);
       row.add(bg);
 
-      // Index badge
-      row.add(this.add.text(8, 0, `${i + 1}`, { fontSize: '12px', color: '#446677' }).setOrigin(0, 0.5));
-      // Package name
-      row.add(this.add.text(22, -6, pp.pkg.name, { fontSize: '13px', color: '#ccddee' }).setOrigin(0, 0.5));
-      // Destination
-      row.add(this.add.text(22, 7, pp.pkg.destLabel, { fontSize: '11px', color: '#4a7a99' }).setOrigin(0, 0.5));
-      // Drag handle
-      row.add(this.add.text(listW - 8, 0, '⠿', { fontSize: '16px', color: '#2a4a66' }).setOrigin(1, 0.5));
+      // Colored left accent matching package color
+      row.add(this.add.rectangle(2, 0, 3, rowH - 4, pp.pkg.color).setOrigin(0, 0.5).setAlpha(0.7));
 
-      // Make row draggable for reorder
+      // Index badge circle
+      const badgeColor = badgeColors[i % badgeColors.length];
+      row.add(this.add.circle(16, 0, 10, badgeColor));
+      row.add(this.add.text(16, 0, `${i + 1}`, { fontSize: '11px', color: '#aaccee' }).setOrigin(0.5));
+
+      // Package name + dest
+      row.add(this.add.text(30, -6, pp.pkg.name, { fontSize: '12px', color: '#cce0f0', fontStyle: 'bold' }).setOrigin(0, 0.5));
+      row.add(this.add.text(30, 7, `⟶ ${pp.pkg.destLabel}`, { fontSize: '10px', color: '#3a7a99' }).setOrigin(0, 0.5));
+
+      // Drag handle
+      row.add(this.add.text(listW - 4, 0, '≡', { fontSize: '14px', color: '#1e3a54' }).setOrigin(1, 0.5));
+
       bg.setInteractive({ useHandCursor: true });
+      bg.on('pointerover', () => bg.setFillStyle(0x142030));
+      bg.on('pointerout', () => bg.setFillStyle(0x0e1c2c));
       bg.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
         ptr.event.stopPropagation();
         this.startRouteRowDrag(i, ptr, pp);
@@ -467,6 +766,7 @@ export class MainGameScene extends Phaser.Scene {
     this.updateMap();
     this.updateTimeEstimate();
     this.updateDepartButton();
+    this.updateRewardDisplay();
   }
 
   private updateMap(): void {
@@ -486,8 +786,8 @@ export class MainGameScene extends Phaser.Scene {
 
   private updateDepartButton(): void {
     const active = this.inventory.getPlaced().length > 0 && this.destIds.length > 0;
-    this.departBtn.setFillStyle(active ? COLORS.ACCENT2 : 0x1a2233);
-    this.departBtn.setStrokeStyle(2, active ? COLORS.ACCENT : 0x334455);
+    this.departBtn.setFillStyle(active ? 0x0f3460 : 0x1a2233);
+    this.departBtn.setStrokeStyle(2, active ? 0xe94560 : 0x2a3a55);
     this.departTxt.setColor(active ? '#ffffff' : '#445566');
   }
 
@@ -521,6 +821,10 @@ export class MainGameScene extends Phaser.Scene {
         this.dragProxy.x = ptr.x;
         this.dragProxy.y = ptr.y;
         this.updateGridPreview(ptr.x, ptr.y);
+      } else if (this.mapPanning) {
+        this.mapPanOffsetX = this.mapPanOriginOffsetX + (ptr.x - this.mapPanStartX);
+        this.mapPanOffsetY = this.mapPanOriginOffsetY + (ptr.y - this.mapPanStartY);
+        this.applyMapTransform();
       } else if (this.listScrolling) {
         const delta = ptr.y - this.listScrollStartPtrY;
         this.applyListScroll(this.listScrollStartY + delta);
@@ -530,12 +834,21 @@ export class MainGameScene extends Phaser.Scene {
     this.input.on('pointerup', (ptr: Phaser.Input.Pointer) => {
       this.thumbDragging = false;
       this.listScrolling = false;
+      this.pinchActive = false;
+      this.mapPanning = false;
       if (this.routeDraggingIdx >= 0) { this.endRouteRowDrag(ptr); return; }
       if (this.dragging) { this.endDrag(ptr.x, ptr.y); return; }
       const dx = Math.abs(ptr.x - this.pointerDownX);
       const dy = Math.abs(ptr.y - this.pointerDownY);
       if (dx < 10 && dy < 10) this.tryRemoveAtCell(ptr.x, ptr.y);
     });
+  }
+
+  private applyMapTransform(): void {
+    this.mapRenderer.x = this.mapBaseX + this.mapPanOffsetX;
+    this.mapRenderer.y = this.mapBaseY + this.mapPanOffsetY;
+    this.mapRenderer.setScale(this.mapZoom);
+    this.mapRenderer.setZoom(this.mapZoom);
   }
 
   private applyListScroll(newY: number): void {
@@ -604,8 +917,11 @@ export class MainGameScene extends Phaser.Scene {
     const cell = this.gridDisplay.getCellAt(px, py);
     if (cell && this.inventory.place(state.pkg, cell.col, cell.row, this.dragRotation)) {
       state.placed = true;
-      state.container.setAlpha(0.25);
-      (state.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(1, 0x333333);
+      state.container.setAlpha(0.3);
+      (state.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(1, 0x1a3a1a);
+      // Add ✓ overlay
+      const check = this.add.text(0, 0, '✓', { fontSize: '28px', color: '#44cc88', stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5);
+      state.container.add(check);
       this.refreshRoute();
     } else {
       state.container.setAlpha(1);
@@ -624,7 +940,10 @@ export class MainGameScene extends Phaser.Scene {
     if (card) {
       card.placed = false;
       card.container.setAlpha(1);
-      (card.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(2, card.pkg.color);
+      (card.container.getAt(0) as Phaser.GameObjects.Rectangle).setStrokeStyle(1, 0x1e3a54);
+      // Remove ✓ overlay (last child if it's a Text with ✓)
+      const last = card.container.last as Phaser.GameObjects.Text;
+      if (last?.text === '✓') last.destroy();
     }
     this.refreshRoute();
   }
